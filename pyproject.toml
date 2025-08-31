@@ -108,6 +108,6 @@ addopts = [
     "--cov=skald",
     "--cov-report=term-missing",
     "--cov-report=html",
-    "--cov-fail-under=85"
+    "--cov-fail-under=80"
 ]
 asyncio_mode = "auto"

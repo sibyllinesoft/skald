@@ -50,16 +50,27 @@ class TestStdioTransport:
     
     async def test_stop_with_task(self, stdio_transport):
         """Test stopping transport with running task."""
-        # Mock a running task that raises CancelledError when awaited
-        mock_task = AsyncMock()
-        mock_task.side_effect = asyncio.CancelledError()
-        stdio_transport._task = mock_task
+        import asyncio
+        
+        # Create a real task that we can cancel
+        async def dummy_task():
+            try:
+                await asyncio.sleep(10)  # Long running task
+            except asyncio.CancelledError:
+                raise  # Re-raise to simulate proper cancellation
+        
+        # Create and start the task
+        task = asyncio.create_task(dummy_task())
+        stdio_transport._task = task
         stdio_transport._running = True
+        
+        # Give the task a moment to start
+        await asyncio.sleep(0.01)
         
         await stdio_transport.stop()
         
         assert not stdio_transport._running
-        mock_task.cancel.assert_called_once()
+        assert task.cancelled()
     
     @patch('sys.stdin')
     async def test_read_line_success(self, mock_stdin, stdio_transport):

@@ -64,7 +64,7 @@ async def proxy():
     async def mock_get_tool_run(trace_id):
         return stored_tool_runs.get(trace_id)
     
-    async def mock_store_feedback(feedback):
+    async def mock_store_feedback(feedback, agent_id):
         stored_feedback[feedback.trace_id] = feedback
     
     async def mock_get_feedback(trace_id):

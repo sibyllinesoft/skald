@@ -34,12 +34,15 @@ class SQLiteStorage(StorageBackend):
         # Ensure parent directory exists
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         
+        # Connect with aiosqlite and try different settings
         self.connection = await aiosqlite.connect(str(self.database_path))
         
-        # Enable foreign key constraints
+        # Try different PRAGMA settings
+        await self.connection.execute("PRAGMA journal_mode = WAL")
         await self.connection.execute("PRAGMA foreign_keys = ON")
+        await self.connection.execute("PRAGMA synchronous = NORMAL")
         
-        # Create tables
+        # Create tables using the async method
         await self._create_tables()
         
         await self.connection.commit()
@@ -70,7 +73,7 @@ class SQLiteStorage(StorageBackend):
             )
         """)
         
-        # Tool feedback table  
+        # Tool feedback table
         await self.connection.execute("""
             CREATE TABLE IF NOT EXISTS tool_feedback (
                 trace_id TEXT PRIMARY KEY,
@@ -84,8 +87,7 @@ class SQLiteStorage(StorageBackend):
                 notes TEXT NOT NULL DEFAULT '',
                 valid BOOLEAN NOT NULL DEFAULT 1,
                 raw_json TEXT NOT NULL,
-                timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (trace_id) REFERENCES tool_runs (trace_id) ON DELETE CASCADE
+                timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
         
@@ -149,10 +151,11 @@ class SQLiteStorage(StorageBackend):
             "SELECT 1 FROM tool_runs WHERE trace_id = ?",
             (feedback.trace_id,)
         )
-        if not await cursor.fetchone():
-            await cursor.close()
-            raise ValueError(f"No tool run found for trace_id: {feedback.trace_id}")
+        row = await cursor.fetchone()
         await cursor.close()
+        
+        if not row:
+            raise ValueError(f"No tool run found for trace_id: {feedback.trace_id}")
         
         try:
             await self.connection.execute("""
@@ -167,7 +170,7 @@ class SQLiteStorage(StorageBackend):
                 feedback.fit,
                 feedback.clarity,
                 feedback.confidence,
-                feedback.better_alternative.value,
+                feedback.better_alternative.value if feedback.better_alternative else "",
                 json.dumps(feedback.suggestions),
                 feedback.notes,
                 True,  # valid - we've already validated via Pydantic
@@ -228,13 +231,20 @@ class SQLiteStorage(StorageBackend):
         if not row:
             return None
         
+        from skald.schema.models import BetterAlternative
+        
+        # Handle BetterAlternative enum safely
+        better_alt = None
+        if row[5]:  # Only parse if not empty string
+            better_alt = BetterAlternative(row[5])
+        
         return FeedbackReport(
             trace_id=row[0],
             helpfulness=row[1],
             fit=row[2],
             clarity=row[3],
             confidence=row[4],
-            better_alternative=row[5],
+            better_alternative=better_alt,
             suggestions=json.loads(row[6]),
             notes=row[7]
         )
@@ -299,11 +309,18 @@ class SQLiteStorage(StorageBackend):
         
         cutoff_time = datetime.now(timezone.utc) - timedelta(hours=ttl_hours)
         
+        # First count records that will be deleted
+        cursor_count = await self.connection.execute("""
+            SELECT COUNT(*) FROM tool_runs WHERE timestamp < ?
+        """, (cutoff_time.isoformat(),))
+        count_row = await cursor_count.fetchone()
+        await cursor_count.close()
+        deleted_count = count_row[0] if count_row else 0
+        
+        # Then delete them
         cursor = await self.connection.execute("""
             DELETE FROM tool_runs WHERE timestamp < ?
         """, (cutoff_time.isoformat(),))
-        
-        deleted_count = cursor.rowcount
         await cursor.close()
         await self.connection.commit()
         

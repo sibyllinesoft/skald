@@ -18,7 +18,7 @@ async def temp_storage():
     temp_dir = tempfile.mkdtemp()
     db_path = Path(temp_dir) / "test.db"
     
-    storage = SQLiteStorage(db_path)
+    storage = SQLiteStorage(str(db_path))
     await storage.initialize()
     
     yield storage

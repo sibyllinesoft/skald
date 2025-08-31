@@ -147,12 +147,15 @@ class TestSurveyingProxyIntegration:
         )
         
         # Check feedback was accepted
-        assert not feedback_response.isError
+        assert not feedback_response.isError, f"Feedback submission failed: {feedback_response.content}"
         assert "Feedback recorded" in feedback_response.content[0]["text"]
+        
+        # Wait a bit longer to ensure storage completes
+        await asyncio.sleep(0.2)
         
         # Verify feedback was stored
         feedback = await surveying_proxy.storage.get_feedback(trace_id)
-        assert feedback is not None
+        assert feedback is not None, f"Feedback not found for trace_id: {trace_id}"
         assert feedback.helpfulness == 4
         assert feedback.fit == 3
         assert feedback.clarity == 5
