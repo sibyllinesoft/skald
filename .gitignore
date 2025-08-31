@@ -173,3 +173,24 @@ logs/
 # Test artifacts
 bandit-report.json
 safety-report.json
+
+# Additional modern Python caches
+.ruff_cache/
+
+# Additional environment patterns  
+.venv*/
+
+# OS/temp files (consolidated)
+.DS_Store
+Thumbs.db
+Icon?
+*.swp
+*.tmp
+*.temp
+*.bak
+*.orig
+
+# Keep examples and templates
+!*.example
+!*.template
+!examples/
