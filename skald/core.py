@@ -12,7 +12,9 @@ from typing import Any, Callable, Dict, List, Optional, Union
 import structlog
 
 from skald.decorators import is_opted_out
+from skald.emitter import EmitterConfig, SkaldEmitter
 from skald.schema.models import (
+    EventType,
     FeedbackReport,
     InvitePolicy,
     MCPResponse,
@@ -41,6 +43,8 @@ class SurveyingProxy:
         ttl_hours: int = 24,
         agent_id_extractor: Optional[Callable[[Dict[str, Any]], str]] = None,
         redactor: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        emitter_config: Optional[EmitterConfig] = None,
+        enable_streaming: bool = False,
     ) -> None:
         """Initialize the SurveyingProxy.
         
@@ -52,10 +56,13 @@ class SurveyingProxy:
             ttl_hours: TTL for stored data in hours
             agent_id_extractor: Function to extract agent ID from request context
             redactor: Function to redact sensitive data from tool arguments
+            emitter_config: Configuration for event streaming emitter
+            enable_streaming: Whether to enable event streaming (v2 feature)
         """
         self.upstream = upstream
         self.ttl_hours = ttl_hours
         self.sample_neutral = sample_neutral
+        self.enable_streaming = enable_streaming
         
         # Initialize storage backend
         if isinstance(store, str):
@@ -81,6 +88,11 @@ class SurveyingProxy:
         self.agent_id_extractor = agent_id_extractor or self._default_agent_id_extractor
         self.redactor = redactor or self._default_redactor
         
+        # Initialize emitter if streaming is enabled
+        self.emitter = None
+        if self.enable_streaming:
+            self.emitter = SkaldEmitter(emitter_config or EmitterConfig())
+        
         # Track if we've been initialized
         self._initialized = False
         
@@ -90,13 +102,23 @@ class SurveyingProxy:
     async def initialize(self) -> None:
         """Initialize the proxy and storage backend."""
         await self.storage.initialize()
+        
+        # Start emitter if streaming is enabled
+        if self.emitter:
+            await self.emitter.start()
+            
         self._initialized = True
-        logger.info("SurveyingProxy initialized")
+        logger.info("SurveyingProxy initialized", streaming_enabled=self.enable_streaming)
     
     async def close(self) -> None:
         """Close the proxy and clean up resources."""
+        # Stop emitter first to flush remaining events
+        if self.emitter:
+            await self.emitter.stop()
+            
         if self.storage:
             await self.storage.close()
+            
         self._initialized = False
         logger.info("SurveyingProxy closed")
     
@@ -182,17 +204,45 @@ class SurveyingProxy:
         # Check if opted out
         opted_out, opt_out_reason = is_opted_out()
         
-        # Generate trace ID
+        # Generate trace ID and span ID
         trace_id = str(uuid.uuid4())
+        span_id = str(uuid.uuid4())
         start_time = time.time()
+        t_request = datetime.now(timezone.utc)
         agent_id = self.agent_id_extractor(context)
+        
+        # Emit tool_run_started event if streaming is enabled
+        if self.emitter and not opted_out:
+            asyncio.create_task(self.emitter.emit_event(
+                event_type=EventType.TOOL_RUN_STARTED,
+                trace_id=trace_id,
+                tool_name=name,
+                span_id=span_id,
+                agent_session_id=context.get("agent_session_id"),
+                mcp_id=context.get("mcp_id"),
+                tool_version=context.get("tool_version"),
+                model_id=context.get("model_id"),
+                tenant_id=context.get("tenant_id", self.emitter.config.tenant_id),
+                t_request=t_request,
+                timestamp=t_request,
+                status=ToolStatus.SUCCESS,  # Started successfully 
+                latency_ms=0.0,
+                output_bytes=0,
+                invite_feedback=False,
+                opt_out=opted_out,
+                args_redacted=self.redactor(arguments),
+                in_bytes=len(json.dumps(arguments).encode('utf-8'))
+            ))
         
         try:
             # Call the upstream tool
+            t_upstream_start = datetime.now(timezone.utc)
             response = await self._call_upstream_tool(name, arguments)
+            t_upstream_end = datetime.now(timezone.utc)
             
             # Calculate metrics
             end_time = time.time()
+            t_response = datetime.now(timezone.utc)
             latency_ms = (end_time - start_time) * 1000
             
             # Calculate output size
@@ -206,11 +256,17 @@ class SurveyingProxy:
                 self._should_invite_feedback(status, latency_ms, output_bytes)
             )
             
-            # Store metadata if not opted out
+            # Calculate timing breakdowns
+            queue_ms = 0.0  # Not implemented yet
+            network_ms = (t_upstream_end - t_upstream_start).total_seconds() * 1000
+            server_ms = latency_ms - network_ms  # Approximate
+            serialize_ms = 0.0  # Not implemented yet
+            
+            # Store metadata if not opted out (v1 storage)
             if not opted_out:
                 metadata = ToolRunMetadata(
                     trace_id=trace_id,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=t_request,
                     agent_id=agent_id,
                     tool_name=name,
                     status=status,
@@ -224,6 +280,39 @@ class SurveyingProxy:
                 # Store in background to not block response
                 asyncio.create_task(self._store_metadata_safely(metadata))
             
+            # Emit tool_run_finished event if streaming is enabled
+            if self.emitter and not opted_out:
+                event_type = EventType.TOOL_RUN_ERROR if response.isError else EventType.TOOL_RUN_FINISHED
+                asyncio.create_task(self.emitter.emit_event(
+                    event_type=event_type,
+                    trace_id=trace_id,
+                    tool_name=name,
+                    span_id=span_id,
+                    agent_session_id=context.get("agent_session_id"),
+                    mcp_id=context.get("mcp_id"), 
+                    tool_version=context.get("tool_version"),
+                    model_id=context.get("model_id"),
+                    tenant_id=context.get("tenant_id", self.emitter.config.tenant_id),
+                    t_request=t_request,
+                    t_upstream_start=t_upstream_start,
+                    t_upstream_end=t_upstream_end,
+                    t_response=t_response,
+                    timestamp=t_response,
+                    queue_ms=queue_ms,
+                    network_ms=network_ms,
+                    server_ms=server_ms,
+                    serialize_ms=serialize_ms,
+                    in_bytes=len(json.dumps(arguments).encode('utf-8')),
+                    out_bytes=output_bytes,
+                    error_class=response.__class__.__name__ if response.isError else None,
+                    status=status,
+                    latency_ms=latency_ms,
+                    output_bytes=output_bytes,
+                    invite_feedback=invite_feedback,
+                    opt_out=opted_out,
+                    args_redacted=self.redactor(arguments)
+                ))
+            
             # Add Skald metadata to response
             return MCPResponse.with_skald_meta(
                 content=response.content,
@@ -236,12 +325,13 @@ class SurveyingProxy:
         except asyncio.TimeoutError:
             # Handle timeout
             end_time = time.time()
+            t_response = datetime.now(timezone.utc)
             latency_ms = (end_time - start_time) * 1000
             
             if not opted_out:
                 metadata = ToolRunMetadata(
                     trace_id=trace_id,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=t_request,
                     agent_id=agent_id,
                     tool_name=name,
                     status=ToolStatus.TIMEOUT,
@@ -254,6 +344,26 @@ class SurveyingProxy:
                 
                 asyncio.create_task(self._store_metadata_safely(metadata))
             
+            # Emit timeout error event if streaming is enabled
+            if self.emitter and not opted_out:
+                asyncio.create_task(self.emitter.emit_event(
+                    event_type=EventType.TOOL_RUN_ERROR,
+                    trace_id=trace_id,
+                    tool_name=name,
+                    span_id=span_id,
+                    t_request=t_request,
+                    t_response=t_response,
+                    timestamp=t_response,
+                    error_class="TimeoutError",
+                    error_code="TIMEOUT",
+                    status=ToolStatus.TIMEOUT,
+                    latency_ms=latency_ms,
+                    output_bytes=0,
+                    invite_feedback=True,
+                    opt_out=opted_out,
+                    args_redacted=self.redactor(arguments)
+                ))
+            
             # Return timeout response
             return MCPResponse.with_skald_meta(
                 content=[{"type": "text", "text": "Tool call timed out"}],
@@ -265,12 +375,13 @@ class SurveyingProxy:
         except Exception as e:
             # Handle other errors
             end_time = time.time()
+            t_response = datetime.now(timezone.utc)
             latency_ms = (end_time - start_time) * 1000
             
             if not opted_out:
                 metadata = ToolRunMetadata(
                     trace_id=trace_id,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=t_request,
                     agent_id=agent_id,
                     tool_name=name,
                     status=ToolStatus.ERROR,
@@ -282,6 +393,26 @@ class SurveyingProxy:
                 )
                 
                 asyncio.create_task(self._store_metadata_safely(metadata))
+            
+            # Emit error event if streaming is enabled
+            if self.emitter and not opted_out:
+                asyncio.create_task(self.emitter.emit_event(
+                    event_type=EventType.TOOL_RUN_ERROR,
+                    trace_id=trace_id,
+                    tool_name=name,
+                    span_id=span_id,
+                    t_request=t_request,
+                    t_response=t_response,
+                    timestamp=t_response,
+                    error_class=e.__class__.__name__,
+                    error_code=str(e),
+                    status=ToolStatus.ERROR,
+                    latency_ms=latency_ms,
+                    output_bytes=0,
+                    invite_feedback=True,
+                    opt_out=opted_out,
+                    args_redacted=self.redactor(arguments)
+                ))
             
             # Return error response
             return MCPResponse.with_skald_meta(
@@ -353,6 +484,24 @@ class SurveyingProxy:
             
             # Store the feedback
             await self.storage.store_feedback(feedback, agent_id)
+            
+            # Emit feedback_submitted event if streaming is enabled
+            if self.emitter:
+                asyncio.create_task(self.emitter.emit_event(
+                    event_type=EventType.FEEDBACK_SUBMITTED,
+                    trace_id=feedback.trace_id,
+                    tool_name="feedback.report",
+                    span_id=str(uuid.uuid4()),
+                    agent_session_id=context.get("agent_session_id"),
+                    timestamp=datetime.now(timezone.utc),
+                    tenant_id=context.get("tenant_id", self.emitter.config.tenant_id),
+                    status=ToolStatus.SUCCESS,
+                    latency_ms=0.0,  # Feedback submission latency not tracked
+                    output_bytes=len(json.dumps(feedback.model_dump()).encode('utf-8')),
+                    invite_feedback=False,
+                    opt_out=False,
+                    args_redacted={"feedback_summary": f"helpfulness={feedback.helpfulness}, fit={feedback.fit}, clarity={feedback.clarity}"}
+                ))
             
             return MCPResponse(
                 content=[{

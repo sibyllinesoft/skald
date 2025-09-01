@@ -1,157 +1,33 @@
-Here’s a detailed project description/spec for **Skald**, tuned for an implementation agent that likes a clear overview and actionable details:
+**TL;DR:** Keep Skald as a sidecar wrapper; add a lightweight REST **skald-log** collector and an async emitter. Batch POST events to `/v2/events`, land in SQLite (WAL) + daily Parquet, and expose simple query/export endpoints. That’s a strong local/dev loop now with a clean path to real analytics later—no gateway.
 
----
+**Idea → mechanism.** You already intercept tool calls, mint `trace_id`, invite feedback, and persist runs/feedback with redaction and TTL cleanup—via `SurveyingProxy`, `SQLiteStorage`, and CLI ops. Extend that to a **trace/event stream**: emit `tool_run_started|finished|error|feedback_submitted` (link by `trace_id`) with richer IDs and timing. Keep inline persistence optional; prefer **fire-and-forget** batching to a local REST collector for minimal coupling. Arbiter contracts already push you toward strict schemas and non-breaking changes—version the event payload (`schema_version=2`).
 
-# Project Spec: Skald — MCP Feedback Adapter
+**REST API (collector).**
 
-## Overview
+* **Endpoints:** `POST /v2/events` (batch NDJSON or JSON array), `GET /v2/health`, `POST /v2/export/parquet` (optional trigger), `GET /v2/stats` (mini ops). Keep feedback as just another `event_type`.
+* **Headers & limits:** `Content-Type: application/json`, accept `Content-Encoding: gzip`; cap \~128 KB per batch; return `413` with `maxBatchBytes` to hint split size; `429/503` for backpressure with `Retry-After`.
+* **Idempotency:** client sends `event_id` (UUIDv7); server de-dupes on `(tenant_id,event_id)`.
+* **Auth:** none for local dev; bearer token later (no need for mTLS yet).
+* **Response shape:** `{accepted: N, rejected: M, errors:[{idx,reason}]}`—simple to code against.
 
-Skald is an in-process adapter library for Python MCP servers.
-It transparently wraps existing MCP servers, intercepts tool calls, and enables agents to provide structured feedback on tool usefulness, clarity, and fit.
+**Emitter behavior (in `SurveyingProxy`).**
 
-Key design goals:
+* **Buffer + flush:** ring buffer; flush every `flush_ms` or `batch_size` (e.g., 64). On `413`, split batch; on `429/503`, exponential backoff.
+* **Drop policy:** under sustained failure, drop neutral-success events first; never drop errors or “invite\_feedback=true” (ties directly to your refinement loop).
+* **Fallback queue:** durable local spill (tiny SQLite or append-only log file) drained by the flusher when the collector recovers.
+* **Fields to add (v2):** `span_id, parent_span_id, agent_session_id, mcp_id, tool_version, model_id (if known), tenant_id`; timing `{t_request, t_upstream_start, t_upstream_end, t_response}` → breakdown `{queue_ms, network_ms, server_ms, serialize_ms}`; sizes `{in_bytes, out_bytes}`; `error_class, error_code`; `redaction_rule_id` alongside your existing `args_redacted`.
 
-* **Agent-driven feedback:** The agent chooses when to report, usually on very good/bad experiences or when invited.
-* **Minimal disruption:** Drop-in wrapper, no changes to agent logic beyond one rubric line in the system prompt.
-* **Structured + valuable:** Feedback includes ratings, *up to 3 short suggestions*, and optional notes.
-* **Control:** Tools can opt out via decorator or context manager.
-* **Transport flexibility:** Works with stdio, TCP, or Unix sockets.
+**Collector storage & analytics.**
 
----
+* **SQLite (OLTP):** enable WAL; single writer via batched `executemany`; indexes on `(tenant_id, tool_name, t_request DESC)` and `(trace_id)`; keep your TTL cleanup pattern.
+* **Parquet (OLAP):** async writer rolls files by day and tenant: `parquet/dt=YYYY-MM-DD/tenant_id=…/*.parquet`. That gives you DuckDB/Polars locally, and a straight lift to S3 + ClickHouse/Trino later—no schema rewrite.
+* **Queries you unlock:** fleet P95/99 by tool/MCP over time; error-rate by MCP version; invite→submitted feedback funnel using your existing `tool_feedback.valid` flag.
 
-## Core Features
+**Next steps (order matters).**
 
-### 1. Transparent Tool Wrapping
+1. **Schema v2 & adapters:** add IDs/timing fields to `ToolRunMetadata` family with `schema_version=2`; keep v1 writes for compatibility.
+2. **Emitter module:** `SkaldEmitter` with config `{endpoint, batch_size, flush_ms, max_batch_bytes, backoff}`; wire to `SurveyingProxy.call_tool` and `feedback.report` paths.
+3. **Collector MVP:** asyncio REST service (`/v2/events` only), validate with your Pydantic models, WAL SQLite writes, basic metrics (emitted/accepted/dropped) and `GET /v2/health`.
+4. **Parquet job:** background task rotating daily; ship `skald export parquet` CLI to backfill from SQLite if needed.
 
-* Each MCP tool call is intercepted.
-* Skald stamps a `trace_id` and computes metrics (latency, status, output size).
-* Response `meta` includes:
-
-  ```json
-  {"trace_id":"uuid","invite_feedback":true|false}
-  ```
-
-### 2. Feedback Reporting Tool
-
-* New MCP tool added by Skald: `feedback.report`
-* JSON schema enforces structure:
-
-```json
-{
-  "trace_id": "string",
-  "helpfulness": 1-5,
-  "fit": 1-5,
-  "clarity": 1-5,
-  "confidence": 0.0-1.0,
-  "better_alternative": "enum | ''",
-  "suggestions": ["short string", "short string", "short string"],
-  "notes": "short string"
-}
-```
-
-* Suggestions: **up to 3 entries**, each ≤100 chars.
-
-### 3. Opt-Out & Suppression
-
-* **Decorator:** `@skald.opt_out(reason="...")` to mark a tool as non-collecting.
-* **Context manager:** `with skald.suppressed(reason="..."):` disables collection for a block.
-* **Per-tool config:** override thresholds or disable feedback invites.
-
-### 4. Invite Feedback Logic
-
-* Skald sets `invite_feedback=true` when:
-
-  * Status = error/timeout.
-  * Latency > configured p95 (default 5s).
-  * Output unusually large (default >256 KB).
-* Neutral calls are sampled (default 10%).
-* Agent may ignore the invite.
-
-### 5. Storage
-
-* Default: SQLite with schema:
-
-`tool_runs(trace_id PK, ts, agent_id, tool_name, status, latency_ms, output_bytes, invite_feedback BOOL, opt_out BOOL, args_redacted JSON)`
-`tool_feedback(trace_id FK, agent_id, helpfulness, fit, clarity, confidence, better_alternative, suggestions[], notes, valid BOOL, raw JSON)`
-
-* Optional: spill to Parquet files for offline analysis.
-* Redactors can be configured to remove sensitive data before logging.
-
----
-
-## Public API (Python)
-
-```python
-import skald
-
-survey = skald.SurveyingProxy(
-    upstream=YourMCPServer(...),
-    store="sqlite:///survey.db",
-    transports=["tcp"],          # also supports "stdio" and "unix"
-    invite_policy={"error": True, "p95_ms": 5000, "large_output_kb": 256},
-    sample_neutral=0.10,
-    ttl_hours=24
-)
-
-# Opt-out decorator
-@survey.opt_out(reason="contains sensitive data")
-def run_sensitive_query(...):
-    ...
-
-# Context suppression
-with survey.suppressed(reason="benchmark"):
-    do_many_tool_calls()
-
-# Run server
-survey.serve.tcp(host="0.0.0.0", port=8765)
-```
-
----
-
-## Implementation Steps
-
-1. **Core wrapper:**
-
-   * Intercept `call_tool`, generate `trace_id`, measure metrics, redact args, log `tool_runs`.
-   * Merge `meta` with `trace_id` + `invite_feedback`.
-
-2. **Feedback tool:**
-
-   * Register `feedback.report` with strict JSON schema.
-   * Validate against known trace IDs and expiry window.
-   * Upsert into `tool_feedback`.
-
-3. **Opt-out interface:**
-
-   * Implement decorator and context manager.
-   * Ensure opted-out calls skip `tool_runs` logging and don’t invite feedback.
-
-4. **Transport support:**
-
-   * Proxy works with stdio, TCP, and Unix sockets via adapter shim.
-
-5. **Storage + redactors:**
-
-   * SQLite as default, Parquet optional.
-   * Plug-in system for redactors (e.g., remove emails, tokens).
-
-6. **Testing:**
-
-   * Validate schema enforcement, expiry behavior, deduplication.
-   * Integration test with Claude Code agent providing feedback.
-
----
-
-## Deliverables
-
-* `skald` Python package (importable library).
-* Documentation with:
-
-  * Setup guide (wrapping an MCP server).
-  * Example agent prompt line for Claude Code.
-  * Config reference (invite\_policy, sample\_neutral, redactors).
-* Demo script: wrap a toy MCP server, collect feedback into SQLite, print summary.
-
----
-
-This is Skald: a storyteller for your tools’ performance, letting them “speak back” through the agent when they shine or stumble.
+This stays true to your current design, requires no gateway, and gives you the analytics backbone to actually refine MCP tools—while keeping the local dev story frictionless and the production path obvious.

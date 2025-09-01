@@ -194,3 +194,26 @@ Icon?
 !*.example
 !*.template
 !examples/
+
+# TypeScript/Node.js (for test infrastructure)
+node_modules/
+.next/
+.turbo/
+.parcel-cache/
+.vite/
+coverage/
+dist/
+out/
+
+# Generated documentation  
+*.html
+
+# Tool-specific files and caches
+.serena/
+
+# Parquet export directories
+parquet_exports/
+
+# Additional Python patterns
+.uv/
+.pdm-python

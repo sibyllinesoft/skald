@@ -1,22 +1,23 @@
-// Arbiter Assembly Configuration
-// Skald - MCP Feedback Adapter Library
+// Skald Event Streaming Extension - Arbiter Assembly Configuration
+// MCP feedback adapter extension with event streaming and analytics
 
 import "github.com/arbiter-framework/schemas/artifact"
 import "github.com/arbiter-framework/schemas/profiles"
 
 // Project artifact definition
 Artifact: artifact.#Artifact & {
-  kind: "library"
+  kind: "service"
   language: "python"
-  name: "skald"
-  description: "In-process adapter library for Python MCP servers that enables structured feedback collection on tool usefulness, clarity, and fit"
+  name: "skald-event-streaming"
+  version: "2.0.0"
+  description: "Extension of Skald MCP feedback adapter to include event streaming, analytics, and REST collector"
   
   build: {
-    tool: "uv" // Python build tool
-    targets: ["./skald"]
+    tool: "uv" // Python package manager
+    targets: ["./src", "./tests"]
     matrix: {
-      versions: ["3.9", "3.10", "3.11", "3.12"]
-      os: ["linux", "darwin", "windows"] 
+      versions: ["3.11", "3.12"]
+      os: ["linux", "darwin"] 
       arch: ["amd64", "arm64"]
     }
   }
@@ -26,83 +27,93 @@ Artifact: artifact.#Artifact & {
     registry: "pypi"
     artifact: "wheel"
   }
-  
-  features: {
-    // Core features based on TODO.md
-    transparent_wrapping: {
-      description: "Intercepts MCP tool calls and adds trace_id with metrics"
-      components: ["SurveyingProxy", "tool_wrapping", "metrics_collection"]
+
+  // Runtime dependencies
+  dependencies: {
+    runtime: {
+      "fastapi": ">=0.104.0"
+      "sqlalchemy": ">=2.0.0" 
+      "asyncio": "builtin"
+      "pydantic": ">=2.0.0"
+      "pyarrow": ">=14.0.0" // For Parquet export
     }
-    feedback_reporting: {
-      description: "Structured feedback collection via feedback.report tool"  
-      components: ["feedback_tool", "json_schema_validation", "rating_system"]
-    }
-    opt_out_controls: {
-      description: "Decorator and context manager for suppressing feedback collection"
-      components: ["decorator", "context_manager", "per_tool_config"]  
-    }
-    invite_logic: {
-      description: "Smart feedback invitation based on errors, latency, and sampling"
-      components: ["invite_policy", "threshold_detection", "sampling"]
-    }
-    storage_system: {
-      description: "SQLite default with optional Parquet export and redaction"
-      components: ["sqlite_store", "parquet_export", "data_redaction"]
-    }
-    transport_support: {
-      description: "Support for stdio, TCP, and Unix socket transports"  
-      components: ["stdio_transport", "tcp_transport", "unix_transport"]
+    development: {
+      "pytest": ">=7.0.0"
+      "pytest-asyncio": ">=0.21.0"
     }
   }
 }
 
-// Profile-specific configuration
-Profile: profiles.#library & {
+// Service-specific configuration  
+Profile: profiles.#service & {
   semver: "strict"
-  apiSurface: {
-    source: "manual" 
-    file: "./skald/__init__.py"
-    exports: [
-      "SurveyingProxy",
-      "opt_out", 
-      "suppressed"
-    ]
+  
+  // API specification
+  api: {
+    version: "v2"
+    base_path: "/v2"
+    openapi: {
+      version: "3.1.0"
+      info: {
+        title: "Skald Event Streaming API"
+        description: "Event collection and analytics for MCP feedback system"
+      }
+    }
   }
+
+  // Service contracts and SLOs
   contracts: {
     forbidBreaking: true
-    invariants: [
-      "SurveyingProxy must maintain upstream MCP server interface compatibility",
-      "All tool calls must generate valid trace_id metadata", 
-      "Feedback schema validation must be strict and enforced",
-      "Opt-out mechanisms must completely suppress data collection",
-      "Storage operations must be transactional and consistent"
-    ]
-  }
-  
-  // Schema definitions for structured feedback
-  schemas: {
-    feedback_report: {
-      trace_id: "string"
-      helpfulness: "1-5" 
-      fit: "1-5"
-      clarity: "1-5"
-      confidence: "0.0-1.0"
-      better_alternative: "enum | ''"
-      suggestions: ["string", "string", "string"] // max 3, ≤100 chars each
-      notes: "string"
+    slo: {
+      availability: "99.5%"
+      p95_response_time_ms: 100
+      error_rate: 0.01
     }
     
-    tool_run_metadata: {
-      trace_id: "uuid"
-      invite_feedback: "boolean"
-      timestamp: "datetime"
-      agent_id: "string" 
-      tool_name: "string"
-      status: "enum[success|error|timeout]"
-      latency_ms: "number"
-      output_bytes: "number"
-      opt_out: "boolean"
-      args_redacted: "json"
+    invariants: [
+      // Event deduplication must work
+      "all events must have unique (tenant_id, event_id) pairs",
+      
+      // Schema versioning must be backward compatible
+      "schema_version field required for all events",
+      
+      // Critical events must never be dropped
+      "events with error=true or invite_feedback=true must never be dropped",
+      
+      // Batch processing must handle errors gracefully
+      "partial batch failures must return detailed error information",
+      
+      // Storage must be durable
+      "SQLite WAL mode must be enabled for durability",
+      
+      // Parquet export must be consistent
+      "daily Parquet exports must match SQLite data exactly"
+    ]
+  }
+
+  // Quality gates
+  quality: {
+    test_coverage: 90
+    complexity_max: 10
+    documentation_coverage: 85
+  }
+
+  // Deployment configuration
+  deployment: {
+    type: "sidecar"
+    ports: [4001]
+    health_check: "/v2/health"
+    
+    storage: {
+      sqlite: {
+        path: "./data/events.db"
+        mode: "WAL"
+        backup_schedule: "daily"
+      }
+      parquet: {
+        path: "./data/parquet/"
+        partition_strategy: "daily_tenant"
+      }
     }
   }
 }
