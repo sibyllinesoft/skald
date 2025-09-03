@@ -1,45 +1,52 @@
 """Pytest configuration for Skald tests."""
 
-import pytest
 import asyncio
 import sys
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 # Setup mocks before any imports
-if 'structlog' not in sys.modules:
+if "structlog" not in sys.modules:
+
     class MockLogger:
         def info(self, *args, **kwargs):
             pass
+
         def warning(self, *args, **kwargs):
             pass
+
         def error(self, *args, **kwargs):
             pass
+
         def debug(self, *args, **kwargs):
             pass
 
     structlog_mock = MagicMock()
     structlog_mock.get_logger.return_value = MockLogger()
-    sys.modules['structlog'] = structlog_mock
+    sys.modules["structlog"] = structlog_mock
+
 
 # Create specific mocks for async operations
 class MockAsyncCursor:
     def __init__(self, result=None):
         self.result = result
-    
+
     async def fetchone(self):
         return self.result
-    
+
     async def fetchall(self):
         return [self.result] if self.result else []
-    
+
     async def close(self):
         pass
+
 
 class MockAsyncConnection:
     def __init__(self):
         self._data = {}  # Store for mock database
         self._feedback = {}  # Store for mock feedback
-    
+
     async def execute(self, query, params=None):
         # Mock database operations based on query type
         if "INSERT INTO tool_runs" in query and params:
@@ -72,29 +79,30 @@ class MockAsyncConnection:
             # Default case - return empty cursor
             cursor = MockAsyncCursor()
         return cursor
-    
+
     async def commit(self):
         pass
-    
+
     async def __aenter__(self):
         return self
-    
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass
-    
+
     async def close(self):
         pass
+
 
 aiosqlite_mock = MagicMock()
 aiosqlite_mock.connect = AsyncMock(return_value=MockAsyncConnection())
 
 # Mock other dependencies
 mock_modules = {
-    'aiosqlite': aiosqlite_mock,
-    'uvloop': MagicMock(),
-    'pyarrow': MagicMock(),
-    'fastparquet': MagicMock(),
-    'asyncio_mqtt': MagicMock(),
+    "aiosqlite": aiosqlite_mock,
+    "uvloop": MagicMock(),
+    "pyarrow": MagicMock(),
+    "fastparquet": MagicMock(),
+    "asyncio_mqtt": MagicMock(),
 }
 
 for module_name, mock_module in mock_modules.items():

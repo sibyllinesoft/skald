@@ -222,20 +222,43 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 uv pip install -e ".[dev,test]"
 ```
 
+### Running Examples
+
+```bash
+# Run the interactive demo
+python3 examples/demo.py
+
+# Test all examples work correctly  
+python3 examples/test_examples.py
+```
+
 ### Testing
 
 ```bash
+# Run full test suite
 pytest
+
+# Run with coverage report
 pytest --cov=skald --cov-report=html
+
+# Run specific test categories
+pytest tests/test_core.py          # Core functionality
+pytest tests/test_integration.py   # Integration tests
+pytest tests/test_storage.py       # Storage backends
 ```
 
 ### Code Quality
 
 ```bash
-black skald tests
-isort skald tests  
+# Format and lint code
+ruff format skald tests
+ruff check skald tests
+
+# Type checking
 mypy skald
-ruff skald tests
+
+# Run pre-commit hooks
+pre-commit run --all-files
 ```
 
 ## License

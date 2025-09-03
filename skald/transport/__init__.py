@@ -6,6 +6,6 @@ from skald.transport.tcp import TCPTransport
 
 __all__ = [
     "Transport",
-    "StdioTransport", 
+    "StdioTransport",
     "TCPTransport",
 ]

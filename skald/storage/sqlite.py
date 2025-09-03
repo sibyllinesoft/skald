@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
-from typing import List, Optional
+import sqlite3
 
 import aiosqlite
 import structlog
@@ -19,42 +18,42 @@ logger = structlog.get_logger(__name__)
 
 class SQLiteStorage(StorageBackend):
     """SQLite storage backend for Skald feedback data."""
-    
+
     def __init__(self, database_path: str | Path = "skald_feedback.db") -> None:
         """Initialize SQLite storage.
-        
+
         Args:
             database_path: Path to SQLite database file
         """
         self.database_path = Path(database_path)
-        self.connection: Optional[aiosqlite.Connection] = None
-    
+        self.connection: aiosqlite.Connection | None = None
+
     async def initialize(self) -> None:
         """Initialize the SQLite database and create tables."""
         # Ensure parent directory exists
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        
+
         # Connect with aiosqlite and try different settings
         self.connection = await aiosqlite.connect(str(self.database_path))
-        
+
         # Try different PRAGMA settings
         await self.connection.execute("PRAGMA journal_mode = WAL")
         await self.connection.execute("PRAGMA foreign_keys = ON")
         await self.connection.execute("PRAGMA synchronous = NORMAL")
-        
+
         # Create tables using the async method
         await self._create_tables()
-        
+
         await self.connection.commit()
         logger.info("SQLite storage initialized", database_path=str(self.database_path))
-    
+
     async def close(self) -> None:
         """Close the SQLite connection."""
         if self.connection:
             await self.connection.close()
             self.connection = None
             logger.info("SQLite storage closed")
-    
+
     async def _create_tables(self) -> None:
         """Create the required tables."""
         # Tool runs table
@@ -72,7 +71,7 @@ class SQLiteStorage(StorageBackend):
                 args_redacted TEXT NOT NULL DEFAULT '{}'
             )
         """)
-        
+
         # Tool feedback table
         await self.connection.execute("""
             CREATE TABLE IF NOT EXISTS tool_feedback (
@@ -90,117 +89,126 @@ class SQLiteStorage(StorageBackend):
                 timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        
+
         # Create indexes for common queries
         await self.connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_tool_runs_agent_timestamp 
             ON tool_runs (agent_id, timestamp DESC)
         """)
-        
+
         await self.connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_tool_runs_tool_timestamp
             ON tool_runs (tool_name, timestamp DESC)
         """)
-        
+
         await self.connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_tool_runs_timestamp
             ON tool_runs (timestamp DESC)
         """)
-    
+
     async def store_tool_run(self, metadata: ToolRunMetadata) -> None:
         """Store tool run metadata."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
+
         try:
-            await self.connection.execute("""
+            await self.connection.execute(
+                """
                 INSERT INTO tool_runs (
                     trace_id, timestamp, agent_id, tool_name, status,
                     latency_ms, output_bytes, invite_feedback, opt_out, args_redacted
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                metadata.trace_id,
-                metadata.timestamp.isoformat(),
-                metadata.agent_id,
-                metadata.tool_name,
-                metadata.status.value,
-                metadata.latency_ms,
-                metadata.output_bytes,
-                metadata.invite_feedback,
-                metadata.opt_out,
-                json.dumps(metadata.args_redacted)
-            ))
-            
+            """,
+                (
+                    metadata.trace_id,
+                    metadata.timestamp.isoformat(),
+                    metadata.agent_id,
+                    metadata.tool_name,
+                    metadata.status.value,
+                    metadata.latency_ms,
+                    metadata.output_bytes,
+                    metadata.invite_feedback,
+                    metadata.opt_out,
+                    json.dumps(metadata.args_redacted),
+                ),
+            )
+
             await self.connection.commit()
             logger.debug("Stored tool run", trace_id=metadata.trace_id)
-            
+
         except sqlite3.IntegrityError as e:
             # Handle duplicate trace_id - this is expected for idempotency
             if "UNIQUE constraint failed" in str(e):
                 logger.debug("Tool run already exists", trace_id=metadata.trace_id)
             else:
                 raise
-    
+
     async def store_feedback(self, feedback: FeedbackReport, agent_id: str) -> None:
         """Store feedback report."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
+
         # Validate that the trace_id exists
         cursor = await self.connection.execute(
-            "SELECT 1 FROM tool_runs WHERE trace_id = ?",
-            (feedback.trace_id,)
+            "SELECT 1 FROM tool_runs WHERE trace_id = ?", (feedback.trace_id,)
         )
         row = await cursor.fetchone()
         await cursor.close()
-        
+
         if not row:
             raise ValueError(f"No tool run found for trace_id: {feedback.trace_id}")
-        
+
         try:
-            await self.connection.execute("""
+            better_alt_value = feedback.better_alternative.value if feedback.better_alternative else ""
+            await self.connection.execute(
+                """
                 INSERT OR REPLACE INTO tool_feedback (
                     trace_id, agent_id, helpfulness, fit, clarity, confidence,
                     better_alternative, suggestions, notes, valid, raw_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                feedback.trace_id,
-                agent_id,
-                feedback.helpfulness,
-                feedback.fit,
-                feedback.clarity,
-                feedback.confidence,
-                feedback.better_alternative.value if feedback.better_alternative else "",
-                json.dumps(feedback.suggestions),
-                feedback.notes,
-                True,  # valid - we've already validated via Pydantic
-                feedback.model_dump_json()
-            ))
-            
+            """,
+                (
+                    feedback.trace_id,
+                    agent_id,
+                    feedback.helpfulness,
+                    feedback.fit,
+                    feedback.clarity,
+                    feedback.confidence,
+                    better_alt_value,
+                    json.dumps(feedback.suggestions),
+                    feedback.notes,
+                    True,  # valid - we've already validated via Pydantic
+                    feedback.model_dump_json(),
+                ),
+            )
+
             await self.connection.commit()
             logger.info("Stored feedback", trace_id=feedback.trace_id, agent_id=agent_id)
-            
+
         except Exception as e:
             logger.error("Failed to store feedback", trace_id=feedback.trace_id, error=str(e))
             raise
-    
-    async def get_tool_run(self, trace_id: str) -> Optional[ToolRunMetadata]:
+
+    async def get_tool_run(self, trace_id: str) -> ToolRunMetadata | None:
         """Get tool run metadata by trace ID."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
-        cursor = await self.connection.execute("""
+
+        cursor = await self.connection.execute(
+            """
             SELECT trace_id, timestamp, agent_id, tool_name, status,
                    latency_ms, output_bytes, invite_feedback, opt_out, args_redacted
             FROM tool_runs WHERE trace_id = ?
-        """, (trace_id,))
-        
+        """,
+            (trace_id,),
+        )
+
         row = await cursor.fetchone()
         await cursor.close()
-        
+
         if not row:
             return None
-        
+
         return ToolRunMetadata(
             trace_id=row[0],
             timestamp=datetime.fromisoformat(row[1]),
@@ -211,33 +219,36 @@ class SQLiteStorage(StorageBackend):
             output_bytes=row[6],
             invite_feedback=bool(row[7]),
             opt_out=bool(row[8]),
-            args_redacted=json.loads(row[9])
+            args_redacted=json.loads(row[9]),
         )
-    
-    async def get_feedback(self, trace_id: str) -> Optional[FeedbackReport]:
-        """Get feedback report by trace ID.""" 
+
+    async def get_feedback(self, trace_id: str) -> FeedbackReport | None:
+        """Get feedback report by trace ID."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
-        cursor = await self.connection.execute("""
+
+        cursor = await self.connection.execute(
+            """
             SELECT trace_id, helpfulness, fit, clarity, confidence,
                    better_alternative, suggestions, notes
             FROM tool_feedback WHERE trace_id = ?
-        """, (trace_id,))
-        
+        """,
+            (trace_id,),
+        )
+
         row = await cursor.fetchone()
         await cursor.close()
-        
+
         if not row:
             return None
-        
+
         from skald.schema.models import BetterAlternative
-        
-        # Handle BetterAlternative enum safely
-        better_alt = None
-        if row[5]:  # Only parse if not empty string
+
+        # Handle BetterAlternative enum safely - use default if None
+        better_alt = BetterAlternative.NO_ALTERNATIVE
+        if row[5] is not None:  # Parse all non-null values, including empty strings
             better_alt = BetterAlternative(row[5])
-        
+
         return FeedbackReport(
             trace_id=row[0],
             helpfulness=row[1],
@@ -246,20 +257,20 @@ class SQLiteStorage(StorageBackend):
             confidence=row[4],
             better_alternative=better_alt,
             suggestions=json.loads(row[6]),
-            notes=row[7]
+            notes=row[7],
         )
-    
+
     async def list_tool_runs(
         self,
-        agent_id: Optional[str] = None,
-        tool_name: Optional[str] = None,
+        agent_id: str | None = None,
+        tool_name: str | None = None,
         limit: int = 100,
-        offset: int = 0
-    ) -> List[ToolRunMetadata]:
+        offset: int = 0,
+    ) -> list[ToolRunMetadata]:
         """List tool runs with optional filtering."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
+
         query = """
             SELECT trace_id, timestamp, agent_id, tool_name, status,
                    latency_ms, output_bytes, invite_feedback, opt_out, args_redacted
@@ -267,25 +278,25 @@ class SQLiteStorage(StorageBackend):
         """
         params = []
         conditions = []
-        
+
         if agent_id:
             conditions.append("agent_id = ?")
             params.append(agent_id)
-        
+
         if tool_name:
             conditions.append("tool_name = ?")
             params.append(tool_name)
-        
+
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
-        
+
         query += " ORDER BY timestamp DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
-        
+
         cursor = await self.connection.execute(query, params)
         rows = await cursor.fetchall()
         await cursor.close()
-        
+
         return [
             ToolRunMetadata(
                 trace_id=row[0],
@@ -297,34 +308,40 @@ class SQLiteStorage(StorageBackend):
                 output_bytes=row[6],
                 invite_feedback=bool(row[7]),
                 opt_out=bool(row[8]),
-                args_redacted=json.loads(row[9])
+                args_redacted=json.loads(row[9]),
             )
             for row in rows
         ]
-    
+
     async def cleanup_expired(self, ttl_hours: int) -> int:
         """Clean up expired records."""
         if not self.connection:
             raise RuntimeError("SQLite storage not initialized")
-        
+
         cutoff_time = datetime.now(timezone.utc) - timedelta(hours=ttl_hours)
-        
+
         # First count records that will be deleted
-        cursor_count = await self.connection.execute("""
+        cursor_count = await self.connection.execute(
+            """
             SELECT COUNT(*) FROM tool_runs WHERE timestamp < ?
-        """, (cutoff_time.isoformat(),))
+        """,
+            (cutoff_time.isoformat(),),
+        )
         count_row = await cursor_count.fetchone()
         await cursor_count.close()
         deleted_count = count_row[0] if count_row else 0
-        
+
         # Then delete them
-        cursor = await self.connection.execute("""
+        cursor = await self.connection.execute(
+            """
             DELETE FROM tool_runs WHERE timestamp < ?
-        """, (cutoff_time.isoformat(),))
+        """,
+            (cutoff_time.isoformat(),),
+        )
         await cursor.close()
         await self.connection.commit()
-        
+
         if deleted_count > 0:
             logger.info("Cleaned up expired records", count=deleted_count, ttl_hours=ttl_hours)
-        
+
         return deleted_count

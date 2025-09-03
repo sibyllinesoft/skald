@@ -23,7 +23,7 @@ from skald.schema import FeedbackReport, ToolRunMetadata
 __all__ = [
     "SurveyingProxy",
     "opt_out",
-    "suppressed", 
+    "suppressed",
     "FeedbackReport",
     "ToolRunMetadata",
 ]
