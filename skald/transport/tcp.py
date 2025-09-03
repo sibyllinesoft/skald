@@ -100,81 +100,9 @@ class TCPTransport(Transport):
             await writer.wait_closed()
             logger.info("Client disconnected", address=addr)
 
-    async def _process_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """Process an incoming JSON-RPC message."""
-        method = message.get("method")
-        params = message.get("params", {})
-        msg_id = message.get("id")
-
-        try:
-            if method == "tools/list":
-                tools = self.proxy.list_available_tools()
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "result": {
-                        "tools": [
-                            {"name": tool, **self.proxy.get_tool_schema(tool)} for tool in tools
-                        ]
-                    },
-                }
-
-            elif method == "tools/call":
-                tool_name = params.get("name")
-                arguments = params.get("arguments", {})
-
-                if not tool_name:
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": msg_id,
-                        "error": {"code": -32602, "message": "Missing tool name"},
-                    }
-
-                # Extract client context for agent_id
-                context = {
-                    "client_address": message.get("_client_address"),
-                    "agent_id": params.get("agent_id", "tcp_client"),
-                }
-
-                # Call the tool through our proxy
-                response = await self.proxy.call_tool(tool_name, arguments, context)
-
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "result": {
-                        "content": response.content,
-                        "isError": response.isError,
-                        "_meta": response.meta,
-                    },
-                }
-
-            elif method == "initialize":
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "result": {
-                        "protocolVersion": "2024-11-05",
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "skald", "version": "0.1.0"},
-                    },
-                }
-
-            elif method == "notifications/initialized":
-                # No response needed for notification
-                return None
-
-            else:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "error": {"code": -32601, "message": f"Method not found: {method}"},
-                }
-
-        except Exception as e:
-            logger.error("Error processing message", method=method, error=str(e))
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32603, "message": f"Internal error: {str(e)}"},
-            }
+    def _create_call_context(self, message: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+        """Create TCP-specific context with client address and agent_id."""
+        return {
+            "client_address": message.get("_client_address"),
+            "agent_id": params.get("agent_id", "tcp_client"),
+        }
