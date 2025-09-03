@@ -34,11 +34,6 @@ repos:
         args: [-r, skald/, -f, json]
         exclude: tests/
 
-  - repo: https://github.com/pycqa/isort
-    rev: 5.13.2
-    hooks:
-      - id: isort
-
   - repo: local
     hooks:
       - id: pytest-check

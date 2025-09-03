@@ -243,9 +243,9 @@ class SQLiteStorage(StorageBackend):
 
         from skald.schema.models import BetterAlternative
 
-        # Handle BetterAlternative enum safely
-        better_alt = None
-        if row[5]:  # Only parse if not empty string
+        # Handle BetterAlternative enum safely - use default if None
+        better_alt = BetterAlternative.NO_ALTERNATIVE
+        if row[5]:  # Only parse if not empty/null
             better_alt = BetterAlternative(row[5])
 
         return FeedbackReport(
