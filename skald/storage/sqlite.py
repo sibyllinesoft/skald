@@ -159,6 +159,7 @@ class SQLiteStorage(StorageBackend):
             raise ValueError(f"No tool run found for trace_id: {feedback.trace_id}")
 
         try:
+            better_alt_value = feedback.better_alternative.value if feedback.better_alternative else ""
             await self.connection.execute(
                 """
                 INSERT OR REPLACE INTO tool_feedback (
@@ -173,7 +174,7 @@ class SQLiteStorage(StorageBackend):
                     feedback.fit,
                     feedback.clarity,
                     feedback.confidence,
-                    feedback.better_alternative.value if feedback.better_alternative else "",
+                    better_alt_value,
                     json.dumps(feedback.suggestions),
                     feedback.notes,
                     True,  # valid - we've already validated via Pydantic
@@ -245,7 +246,7 @@ class SQLiteStorage(StorageBackend):
 
         # Handle BetterAlternative enum safely - use default if None
         better_alt = BetterAlternative.NO_ALTERNATIVE
-        if row[5]:  # Only parse if not empty/null
+        if row[5] is not None:  # Parse all non-null values, including empty strings
             better_alt = BetterAlternative(row[5])
 
         return FeedbackReport(
