@@ -95,3 +95,12 @@ class StorageBackend(ABC):
             Number of records deleted
         """
         pass
+
+    # Semantic convergence adapters for consistent lifecycle API
+    async def start(self) -> None:
+        """Alias for initialize() - provides consistent lifecycle API."""
+        await self.initialize()
+
+    async def stop(self) -> None:
+        """Alias for close() - provides consistent lifecycle API."""
+        await self.close()

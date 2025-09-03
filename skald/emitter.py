@@ -365,3 +365,12 @@ class SkaldEmitter:
             "consecutive_failures": self._consecutive_failures,
             "current_backoff_ms": self._backoff_ms,
         }
+
+    # Semantic convergence adapters for consistent lifecycle API
+    async def initialize(self) -> None:
+        """Alias for start() - provides consistent lifecycle API."""
+        await self.start()
+
+    async def close(self) -> None:
+        """Alias for stop() - provides consistent lifecycle API."""
+        await self.stop()
