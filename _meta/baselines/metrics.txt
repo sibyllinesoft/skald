@@ -1,0 +1,6 @@
+=== BASELINE METRICS ===
+Date: Tue Sep  2 21:47:18 EDT 2025
+Tests: 97 passed, 17 failed
+Coverage: 44.78%
+Lint issues: 2920
+Potential duplicates: message processing in transport/*.py, cli.py, core.py

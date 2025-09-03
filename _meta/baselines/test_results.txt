@@ -1,0 +1,107 @@
+FFFFFFFFFFFF...................F......................................FF [ 63%]
+.FF.......................................
+ERROR: Coverage failure: total of 45 is less than fail-under=80
+                                                                         [100%]
+=============================== warnings summary ===============================
+tests/test_transport.py::TestTCPTransport::test_stop_with_server
+  /media/nathan/Seagate Hub/Projects/skald/skald/transport/tcp.py:60: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    self._server.close()
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_success
+  /media/nathan/Seagate Hub/Projects/skald/skald/transport/tcp.py:99: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    writer.write(response_json.encode('utf-8'))
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_success
+tests/test_transport.py::TestTCPTransport::test_handle_client_invalid_json
+tests/test_transport.py::TestTCPTransport::test_handle_client_empty_line
+tests/test_transport.py::TestTCPTransport::test_handle_client_cancelled
+tests/test_transport.py::TestTCPTransport::test_handle_client_exception
+  /media/nathan/Seagate Hub/Projects/skald/skald/transport/tcp.py:107: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    writer.close()
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_success
+  /media/nathan/Seagate Hub/Projects/skald/tests/test_transport.py:482: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    await tcp_transport._handle_client(mock_reader, mock_writer)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_invalid_json
+  /media/nathan/Seagate Hub/Projects/skald/tests/test_transport.py:499: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    await tcp_transport._handle_client(mock_reader, mock_writer)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_empty_line
+  /media/nathan/Seagate Hub/Projects/skald/tests/test_transport.py:515: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    await tcp_transport._handle_client(mock_reader, mock_writer)
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_handle_client_cancelled
+  /usr/lib/python3.13/_weakrefset.py:72: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def __len__(self):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_transport.py::TestTCPTransport::test_serve_success
+  /usr/lib/python3.13/unittest/mock.py:2247: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def __init__(self, name, parent):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.13.3-final-0 ________________
+
+Name                          Stmts   Miss  Cover   Missing
+-----------------------------------------------------------
+skald/__init__.py                 6      0   100%
+skald/cli.py                    305    226    26%   23, 49, 53, 57-68, 75-77, 85-86, 110-132, 144-166, 177-224, 233-252, 258, 287-342, 368-421, 432-466, 488-565, 573-611
+skald/collector.py              145    145     0%   3-363
+skald/core.py                   180     37    79%   73, 94, 108, 117, 146, 159, 162, 170, 177, 196, 216, 285-286, 327-368, 399, 445-447, 477, 490, 527-528, 533-536, 546-547, 615-618
+skald/decorators.py              34      0   100%
+skald/emitter.py                163    138    15%   39-46, 57-79, 90-99, 103-120, 130-197, 201-213, 217-252, 256-312, 320-346, 358-374, 378
+skald/export/__init__.py          2      2     0%   3-5
+skald/export/parquet.py         160    160     0%   7-405
+skald/redaction/__init__.py       3      0   100%
+skald/redaction/base.py           7      1    86%   22
+skald/redaction/default.py       40      1    98%   88
+skald/scheduler.py              169    169     0%   9-362
+skald/schema/__init__.py          2      0   100%
+skald/schema/models.py          178     40    78%   61, 103-104, 178-182, 188-192, 198-202, 208-213, 219-221, 233-237, 254-261
+skald/storage/__init__.py         3      0   100%
+skald/storage/base.py            29      8    72%   17, 22, 31, 41, 53, 65, 86, 98
+skald/storage/sqlite.py         117     25    79%   113, 137-142, 147, 158, 183-185, 190, 220, 234-241, 261, 272-273, 276-277, 280, 308, 328
+skald/transport/__init__.py       4      0   100%
+skald/transport/base.py          13      2    85%   29, 34
+skald/transport/stdio.py         90      3    97%   73-77
+skald/transport/tcp.py           83      0   100%
+-----------------------------------------------------------
+TOTAL                          1733    957    45%
+Coverage HTML written to dir htmlcov
+FAIL Required test coverage of 80% not reached. Total coverage: 44.78%
+=========================== short test summary info ============================
+FAILED tests/test_cli.py::TestDummyMCPServer::test_list_tools - NameError: na...
+FAILED tests/test_cli.py::TestDummyMCPServer::test_get_tool_schema - NameErro...
+FAILED tests/test_cli.py::TestDummyMCPServer::test_call_tool_echo - NameError...
+FAILED tests/test_cli.py::TestDummyMCPServer::test_call_tool_math_add - NameE...
+FAILED tests/test_cli.py::TestDummyMCPServer::test_call_tool_unknown - NameEr...
+FAILED tests/test_cli.py::TestDummyMCPServer::test_call_tool_invalid_args - N...
+FAILED tests/test_cli.py::TestCLIMain::test_main_help - NameError: name 'coll...
+FAILED tests/test_cli.py::TestCLIMain::test_main_stdio_subcommand - NameError...
+FAILED tests/test_cli.py::TestCLIMain::test_main_tcp_subcommand - NameError: ...
+FAILED tests/test_cli.py::TestCLIMain::test_main_no_subcommand - NameError: n...
+FAILED tests/test_cli.py::TestMockMCPResponse::test_mock_response_creation - ...
+FAILED tests/test_cli.py::TestMockMCPResponse::test_mock_response_with_error
+FAILED tests/test_integration.py::TestSurveyingProxyIntegration::test_feedback_reporting
+FAILED tests/test_storage.py::TestSQLiteStorage::test_store_and_retrieve_feedback
+FAILED tests/test_storage.py::TestSQLiteStorage::test_store_feedback_without_tool_run
+FAILED tests/test_storage.py::TestSQLiteStorage::test_list_tool_runs - assert...
+FAILED tests/test_storage.py::TestSQLiteStorage::test_cleanup_expired - asser...
+17 failed, 97 passed, 12 warnings in 4.02s

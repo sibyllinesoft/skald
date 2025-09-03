@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import functools
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, Generator, Optional, TypeVar
+import functools
+from typing import Any, Callable, TypeVar
 
 F = TypeVar("F", bound=Callable[..., Any])
 
 # Context variable to track opt-out state
-_opt_out_context: ContextVar[Optional[str]] = ContextVar("skald_opt_out", default=None)
+_opt_out_context: ContextVar[str | None] = ContextVar("skald_opt_out", default=None)
 
 # Global registry of opted-out functions
 _opted_out_functions: dict[Callable[..., Any], str] = {}
@@ -18,18 +19,19 @@ _opted_out_functions: dict[Callable[..., Any], str] = {}
 
 def opt_out(reason: str) -> Callable[[F], F]:
     """Decorator to mark a function as opted out of Skald collection.
-    
+
     Args:
         reason: Reason for opting out (e.g., "contains sensitive data")
-        
+
     Returns:
         Decorated function that skips Skald data collection
-        
+
     Example:
         @skald.opt_out(reason="contains sensitive data")
         def run_sensitive_query(sql: str) -> dict:
             ...
     """
+
     def decorator(func: F) -> F:
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -39,24 +41,24 @@ def opt_out(reason: str) -> Callable[[F], F]:
                 return func(*args, **kwargs)
             finally:
                 _opt_out_context.reset(token)
-        
+
         # Register the wrapper in the opted-out functions
         _opted_out_functions[wrapper] = reason
         # Also register the original function for cases where someone checks the unwrapped function
         _opted_out_functions[func] = reason
-        
+
         return wrapper  # type: ignore
-    
+
     return decorator
 
 
 @contextmanager
 def suppressed(reason: str) -> Generator[None, None, None]:
     """Context manager to suppress Skald data collection.
-    
+
     Args:
         reason: Reason for suppression (e.g., "benchmark", "testing")
-        
+
     Example:
         with skald.suppressed(reason="benchmark"):
             do_many_tool_calls()
@@ -68,9 +70,9 @@ def suppressed(reason: str) -> Generator[None, None, None]:
         _opt_out_context.reset(token)
 
 
-def is_opted_out() -> tuple[bool, Optional[str]]:
+def is_opted_out() -> tuple[bool, str | None]:
     """Check if current context is opted out of Skald collection.
-    
+
     Returns:
         Tuple of (is_opted_out, reason_if_opted_out)
     """
@@ -78,12 +80,12 @@ def is_opted_out() -> tuple[bool, Optional[str]]:
     return reason is not None, reason
 
 
-def is_function_opted_out(func: Callable[..., Any]) -> tuple[bool, Optional[str]]:
+def is_function_opted_out(func: Callable[..., Any]) -> tuple[bool, str | None]:
     """Check if a specific function is opted out of Skald collection.
-    
+
     Args:
         func: Function to check
-        
+
     Returns:
         Tuple of (is_opted_out, reason_if_opted_out)
     """
